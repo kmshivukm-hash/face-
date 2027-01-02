@@ -52,8 +52,8 @@ h1{font-size:1.4rem}
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+<script src="kidsface.js"></script>
 <script>
-const MODELS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/";
 const $ = id => document.getElementById(id);
 function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
 function save(k, x) {
@@ -76,10 +76,6 @@ function speak(text) {
   u.lang = "en-IN"; u.rate = 0.9; u.pitch = 1.2;
   speechSynthesis.speak(u);
 }
-function detect() {
-  const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
-  return faceapi.detectSingleFace($("v"), opts).withFaceLandmarks().withFaceDescriptor();
-}
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 async function openCamera(mode) {
@@ -95,9 +91,7 @@ async function start() {
     show("Opening camera… tap Allow");
     await openCamera("user");
     show("Loading, please wait…");
-    await faceapi.nets.tinyFaceDetector.loadFromUri(MODELS);
-    await faceapi.nets.faceLandmark68Net.loadFromUri(MODELS);
-    await faceapi.nets.faceRecognitionNet.loadFromUri(MODELS);
+    await KidsFace.load();
     ready = true;
     if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {});
     scan();
@@ -113,7 +107,7 @@ addEventListener("click", () => speak(" "), { once: true });
 async function scan() {
   if (!paused) {
     try {
-      const face = await detect();
+      const face = await KidsFace.detect($("v"));
       if (!paused) recognise(face);
     } catch (e) { console.error(e); }
   }
@@ -122,12 +116,8 @@ async function scan() {
 
 function recognise(face) {
   if (!face) { hits = 0; show("Come closer and smile 🙂"); return; }
-  let best = null, dist = 0.5; // lower = stricter
-  kids.forEach(k => k.faces.forEach(f => {
-    const d = faceapi.euclideanDistance(face.descriptor, f);
-    if (d < dist) { dist = d; best = k.name; }
-  }));
-  if (!best) { hits = 0; show("I don't know you yet. Ask your teacher."); return; }
+  const best = KidsFace.match(face, kids);
+  if (!best) { hits = 0; show("I am not sure. Look straight, or ask your teacher."); return; }
   hits = best === last ? hits + 1 : 1;
   last = best;
   if (hits < 3) return;
@@ -197,16 +187,23 @@ $("add").onclick = async () => {
   $("add").disabled = true;
   scrollTo(0, 0);
   const faces = [];
-  for (let i = 0; i < 20 && faces.length < 5; i++) {
-    show("Hold steady on " + name + "… " + faces.length + "/5");
-    const face = await detect();
-    if (face) faces.push(Array.from(face.descriptor));
-    await wait(700);
+  const poses = ["Look straight", "Turn a little left", "Turn a little right", "Lift chin a little", "Lower chin a little"];
+  let p = 0;
+  for (; p < poses.length; p++) {
+    show(poses[p]); speak(poses[p]);
+    await wait(1800);
+    let got = 0;
+    for (let i = 0; i < 10 && got < 2; i++) {
+      const face = await KidsFace.detect($("v"));
+      if (face && KidsFace.eyesOpen(face.landmarks)) { faces.push(Array.from(face.descriptor)); got++; }
+      await wait(400);
+    }
+    if (!got) break;
   }
-  if (faces.length === 5) {
+  if (p === poses.length) {
     kids.push({ name: name, faces: faces }); save("kids", kids);
     $("name").value = ""; show(name + " is added!", true); list();
-  } else show("Face not clear. Try in better light.");
+  } else show("Not clear at: " + poses[p] + ". Try again in better light.");
   $("add").disabled = false;
 };
 async function sync() {
